@@ -19,6 +19,7 @@ import { SEED_MODELS } from "@reflow/core/catalog/models";
 import { env } from "@/lib/env";
 import { getProviderPreference, resolveProviderSecrets, type ProviderPreference } from "@/lib/settings/provider-keys";
 import { getCachedRouter, setCachedRouter } from "@/lib/studio/router-cache";
+import { studioWorkspaceId } from "@/lib/students/studio";
 
 let registry: ModelRegistry | undefined;
 let envRouterCache: ProviderRouter | undefined;
@@ -72,15 +73,17 @@ export function getEnvRouter(): ProviderRouter {
 
 /**
  * Router for a workspace: provider keys saved in Settings → Providers (with
- * environment fallback) and the workspace's provider preference. Cached
- * briefly; invalidated when keys or the preference change.
+ * environment fallback) and the workspace's provider preference. A student
+ * workspace has neither: it uses those of its studio. Cached briefly;
+ * invalidated when keys or the preference change.
  */
 export async function routerFor(workspaceId: string | null): Promise<ProviderRouter> {
   if (!workspaceId) return getEnvRouter();
-  const cached = getCachedRouter(workspaceId);
+  const studioId = await studioWorkspaceId(workspaceId);
+  const cached = getCachedRouter(studioId);
   if (cached) return cached;
-  const [secrets, preference] = await Promise.all([resolveProviderSecrets(workspaceId), getProviderPreference(workspaceId)]);
+  const [secrets, preference] = await Promise.all([resolveProviderSecrets(studioId), getProviderPreference(studioId)]);
   const router = buildRouter(secrets, preference);
-  setCachedRouter(workspaceId, router);
+  setCachedRouter(studioId, router);
   return router;
 }

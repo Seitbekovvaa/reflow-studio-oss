@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils/cn";
-import { NAV_GROUPS, NAV_ITEMS, isNavActive, type NavGroup, type NavItem } from "@/components/shell/nav";
+import { useStudioSession } from "@/components/providers";
+import { NAV_GROUPS, NAV_ITEMS, groupsForRole, isNavActive, type NavGroup, type NavItem } from "@/components/shell/nav";
 
 /** Flat list of every navigation item (kept for older imports; prefer NAV_GROUPS). */
 export const NAV = NAV_ITEMS;
@@ -46,12 +47,13 @@ interface NavGroupsProps {
   label?: string;
 }
 
-/** Grouped navigation with section headings (sidebar and the mobile "More" sheet). */
+/** Grouped navigation with section headings (sidebar and the mobile "More" sheet), limited to what the signed-in role may open. */
 export function NavGroups({ groups = NAV_GROUPS, onNavigate, comfortable = false, className, label = "Primary" }: NavGroupsProps) {
   const pathname = usePathname();
+  const role = useStudioSession()?.role;
   return (
     <nav aria-label={label} className={cn("flex flex-col gap-5", className)}>
-      {groups.map((group) => {
+      {groupsForRole(groups, role).map((group) => {
         const headingId = `nav-group-${label.toLowerCase().replace(/\s+/g, "-")}-${group.id}`;
         return (
           <div key={group.id} className="flex flex-col gap-0.5" role="group" aria-labelledby={headingId}>
@@ -75,10 +77,11 @@ export function NavGroups({ groups = NAV_GROUPS, onNavigate, comfortable = false
  */
 export function NavLinks({ orientation = "vertical" }: { orientation?: "vertical" | "horizontal" }) {
   const pathname = usePathname();
+  const role = useStudioSession()?.role;
   if (orientation === "vertical") return <NavGroups />;
   return (
     <nav aria-label="Primary" className="flex items-center gap-1 overflow-x-auto">
-      {NAV_ITEMS.map((item) => {
+      {groupsForRole(NAV_GROUPS, role).flatMap((group) => group.items).map((item) => {
         const active = isNavActive(pathname, item);
         const Icon = item.icon;
         return (

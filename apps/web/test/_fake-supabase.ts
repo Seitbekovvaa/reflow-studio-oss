@@ -21,13 +21,13 @@
  */
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { AllowlistStatus, ApiKeyRow, Database, GenerationOutputRow, GenerationRow, LedgerEntryRow, MediaAssetRow, ProfileRow, ProviderEventRow, ReconcileConfig, ShareRow, WorkspaceMemberRow, WorkspaceRow } from "@/lib/db/types";
+import type { AllowlistStatus, ApiKeyRow, Database, GenerationOutputRow, GenerationRow, LedgerEntryRow, MediaAssetRow, ProfileRow, ProviderEventRow, ReconcileConfig, ShareRow, StudentRow, WorkspaceMemberRow, WorkspaceRow } from "@/lib/db/types";
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-export type TableName = "workspaces" | "workspace_members" | "profiles" | "media_assets" | "generations" | "generation_outputs" | "api_keys" | "ledger_entries" | "provider_events" | "shares";
+export type TableName = "workspaces" | "workspace_members" | "profiles" | "media_assets" | "generations" | "generation_outputs" | "api_keys" | "ledger_entries" | "provider_events" | "shares" | "students";
 export type ViewName = "ledger_balances";
 export type RelationName = TableName | ViewName;
 
@@ -42,6 +42,7 @@ export interface TableRows {
   ledger_entries: LedgerEntryRow;
   provider_events: ProviderEventRow;
   shares: ShareRow;
+  students: StudentRow;
 }
 
 export interface LedgerBalanceRow {
@@ -105,9 +106,9 @@ interface TableSpec {
 
 const TABLES: Record<TableName, TableSpec> = {
   workspaces: {
-    columns: ["id", "slug", "name", "settings", "created_at"],
+    columns: ["id", "slug", "name", "settings", "parent_workspace_id", "created_at"],
     required: ["slug", "name"],
-    defaults: (now) => ({ id: randomUUID(), settings: {}, created_at: now }),
+    defaults: (now) => ({ id: randomUUID(), settings: {}, parent_workspace_id: null, created_at: now }),
     unique: [{ columns: ["slug"] }],
     touchUpdatedAt: false,
   },
@@ -259,6 +260,13 @@ const TABLES: Record<TableName, TableSpec> = {
     unique: [],
     touchUpdatedAt: false,
   },
+  students: {
+    columns: ["id", "studio_workspace_id", "email", "display_name", "monthly_limit_usd", "status", "user_id", "workspace_id", "created_by", "created_at", "updated_at"],
+    required: ["studio_workspace_id", "email"],
+    defaults: (now) => ({ id: randomUUID(), display_name: null, monthly_limit_usd: 0, status: "active", user_id: null, workspace_id: null, created_by: null, created_at: now, updated_at: now }),
+    unique: [{ columns: ["email"] }, { columns: ["user_id"], partial: (row) => row.user_id !== null }, { columns: ["workspace_id"], partial: (row) => row.workspace_id !== null }],
+    touchUpdatedAt: true,
+  },
   shares: {
     columns: ["id", "workspace_id", "generation_id", "output_index", "token", "title", "show_prompt", "show_model", "show_cost", "show_inputs", "in_gallery", "challenge", "poster_asset_id", "created_by", "created_at", "updated_at", "expires_at", "revoked_at"],
     required: ["workspace_id", "generation_id", "token"],
@@ -311,6 +319,9 @@ const FOREIGN_KEYS: ReadonlyArray<{ table: TableName; column: string; ref: Table
   { table: "ledger_entries", column: "generation_id", ref: "generations", onDelete: "set null" },
   { table: "provider_events", column: "generation_id", ref: "generations", onDelete: "set null" },
   { table: "workspace_members", column: "workspace_id", ref: "workspaces", onDelete: "cascade" },
+  { table: "workspaces", column: "parent_workspace_id", ref: "workspaces", onDelete: "cascade" },
+  { table: "students", column: "studio_workspace_id", ref: "workspaces", onDelete: "cascade" },
+  { table: "students", column: "workspace_id", ref: "workspaces", onDelete: "cascade" },
   { table: "shares", column: "workspace_id", ref: "workspaces", onDelete: "cascade" },
   { table: "shares", column: "generation_id", ref: "generations", onDelete: "cascade" },
   { table: "shares", column: "poster_asset_id", ref: "media_assets", onDelete: "set null" },
@@ -417,6 +428,8 @@ export interface FakeAuthUser {
   email: string;
   created_at: string;
   email_confirmed_at: string | null;
+  app_metadata: Row;
+  password?: string;
 }
 
 export type FakeReconcileState = Omit<ReconcileConfig, "app_base_url_matches" | "reconcile_secret_matches"> & {
@@ -493,6 +506,7 @@ export class FakeDatabase {
     api_keys: [],
     ledger_entries: [],
     provider_events: [],
+    students: [],
     shares: [],
   };
   /** Every insert/update/select the service issued, in order. */
@@ -508,7 +522,7 @@ export class FakeDatabase {
   /** auth.users stand-in. */
   readonly users: FakeAuthUser[] = [];
   /** Value returned by studio_schema_version(); null makes the function "missing" (migrations not applied). */
-  schemaVersion: number | null = 8;
+  schemaVersion: number | null = 9;
   /** Flags returned by studio_reconcile_config(); the *_matches fields are computed from the expectations passed in. */
   reconcileConfig: FakeReconcileState = {
     vault: true,
@@ -536,6 +550,20 @@ export class FakeDatabase {
         return { data: [this.monthToDateSpend(String(args.p_workspace_id), args.p_month_start as string | null | undefined)], error: null };
       case "reserve_budget":
         return this.reserveBudget(args);
+      case "reserve_studio_budget":
+        return this.reserveStudioBudget(args);
+      case "studio_student_usage": {
+        const start = args.p_month_start as string | null | undefined;
+        const rows = this.tables.students
+          .filter((s) => s.studio_workspace_id === args.p_studio_workspace_id)
+          .map((s) => {
+            const made = this.tables.generations.filter((g) => s.workspace_id !== null && g.workspace_id === s.workspace_id);
+            const last = made.map((g) => String(g.created_at)).sort().at(-1) ?? null;
+            const inMonth = made.filter((g) => g.state !== "failed" && (timestamp(g.created_at) ?? 0) >= this.monthStartMs(start)).length;
+            return { student_id: s.id, ...this.monthToDateSpend(String(s.workspace_id), start), generations: inMonth, last_generation_at: last };
+          });
+        return { data: rows, error: null };
+      }
       case "sync_allowed_emails": {
         const emails = normalizeEmails(args.p_emails);
         this.allowedEmails.clear();
@@ -572,10 +600,21 @@ export class FakeDatabase {
     }
   }
 
-  /** Same numbers as public.month_to_date_spend(): settlements, plus reservations and releases (clamped at 0), since the month start. */
-  monthToDateSpend(workspaceId: string, monthStart?: string | null): { settled_usd: number; reserved_usd: number } {
+  private monthStartMs(monthStart?: string | null): number {
     const now = this.now();
-    const start = monthStart ? Date.parse(monthStart) : Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+    return monthStart ? Date.parse(monthStart) : Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+  }
+
+  /** Same numbers as public.month_to_date_spend(): the workspace plus its student workspaces (migration 0009), reservations clamped per workspace. */
+  monthToDateSpend(workspaceId: string, monthStart?: string | null): { settled_usd: number; reserved_usd: number } {
+    const ids = [workspaceId, ...this.tables.workspaces.filter((w) => w.parent_workspace_id === workspaceId).map((w) => String(w.id))];
+    const parts = ids.map((id) => this.ownMonthSpend(id, monthStart));
+    return { settled_usd: round6(parts.reduce((sum, p) => sum + p.settled_usd, 0)), reserved_usd: round6(parts.reduce((sum, p) => sum + p.reserved_usd, 0)) };
+  }
+
+  /** Settlements, plus reservations and releases (clamped at 0), of one workspace since the month start. */
+  private ownMonthSpend(workspaceId: string, monthStart?: string | null): { settled_usd: number; reserved_usd: number } {
+    const start = this.monthStartMs(monthStart);
     let settled = 0;
     let reserved = 0;
     for (const entry of this.tables.ledger_entries) {
@@ -610,19 +649,55 @@ export class FakeDatabase {
     return { data: [{ ok: true, ...spend, ledger_entry_id: ledgerEntryId }], error: null };
   }
 
+  /** public.reserve_studio_budget(): the student's own limit, then the studio cap, then the reservation. */
+  private reserveStudioBudget(args: Row): { data: unknown; error: PostgrestError | null } {
+    const workspaceId = String(args.p_workspace_id);
+    const workspace = this.tables.workspaces.find((w) => w.id === workspaceId);
+    if (!workspace) return { data: null, error: pgError("22023", `workspace ${workspaceId} not found`) };
+    const month = args.p_month_start as string | null | undefined;
+    const amount = round6(Math.max(Number(args.p_amount_usd ?? 0), 0));
+    const cap = Number(args.p_studio_cap_usd ?? 0);
+    const own = this.monthToDateSpend(workspaceId, month);
+    const denied = (reason: string, limit: number, spend: { settled_usd: number; reserved_usd: number }) => ({ data: [{ denied: reason, limit_usd: limit, ...spend, ledger_entry_id: null }], error: null });
+    let limit: number | null = cap > 0 ? cap : null;
+    if (workspace.parent_workspace_id) {
+      const student = this.tables.students.find((s) => s.workspace_id === workspaceId);
+      limit = Number(student?.monthly_limit_usd ?? 0);
+      if (student?.status !== "active") return denied("student_blocked", limit, own);
+      if (amount > 0 && round6(own.settled_usd + own.reserved_usd + amount) > limit) return denied("student_limit", limit, own);
+    }
+    if (cap > 0) {
+      const studio = this.monthToDateSpend(String(workspace.parent_workspace_id ?? workspaceId), month);
+      if (round6(studio.settled_usd + studio.reserved_usd + amount) > cap) return denied("studio_budget", cap, studio);
+    }
+    // Checks passed: insert the reservation the way reserve_budget() does, without a cap.
+    const reserved = this.reserveBudget({ ...args, p_cap_usd: 0 });
+    if (reserved.error) return reserved;
+    const [row] = reserved.data as Array<{ ledger_entry_id: number | null }>;
+    return { data: [{ denied: null, limit_usd: limit, ...own, ledger_entry_id: row?.ledger_entry_id ?? null }], error: null };
+  }
+
   /**
    * auth.users insert: the reflow_enforce_allowed_email BEFORE trigger, then the
-   * handle_new_user AFTER trigger (profile + membership of the 'default'
-   * workspace, owner when it has no members yet).
+   * handle_new_user AFTER trigger (profile, then an own workspace for an invited
+   * student, else a membership of the 'default' workspace, owner when it has no
+   * members yet).
    */
-  createAuthUser(input: { email: string; emailConfirmed?: boolean }): { user: FakeAuthUser | null; error: { message: string; status: number; code: string } | null } {
+  createAuthUser(input: { email: string; emailConfirmed?: boolean; appMetadata?: Row; password?: string }): { user: FakeAuthUser | null; error: { message: string; status: number; code: string } | null } {
     const email = input.email.trim().toLowerCase();
-    if (!this.allowedEmails.has(email)) return { user: null, error: { message: "Database error creating new user", status: 500, code: "unexpected_failure" } };
+    const student = this.tables.students.find((s) => s.email === email && s.user_id === null);
+    if (!this.allowedEmails.has(email) && student?.status !== "active") return { user: null, error: { message: "Database error creating new user", status: 500, code: "unexpected_failure" } };
     if (this.users.some((u) => u.email === email)) return { user: null, error: { message: "A user with this email address has already been registered", status: 422, code: "email_exists" } };
     const nowIso = this.now().toISOString();
-    const user: FakeAuthUser = { id: randomUUID(), email, created_at: nowIso, email_confirmed_at: input.emailConfirmed ? nowIso : null };
+    const user: FakeAuthUser = { id: randomUUID(), email, created_at: nowIso, email_confirmed_at: input.emailConfirmed ? nowIso : null, app_metadata: input.appMetadata ?? {}, password: input.password };
     this.users.push(user);
     this.seed("profiles", { id: user.id, email, display_name: email.split("@")[0] ?? null });
+    if (student) {
+      const own = this.seed("workspaces", { slug: `student-${String(student.id)}`, name: String(student.display_name ?? email.split("@")[0]), parent_workspace_id: String(student.studio_workspace_id) });
+      this.seed("workspace_members", { workspace_id: own.id, user_id: user.id, role: "member" });
+      this.patch("students", String(student.id), { user_id: user.id, workspace_id: own.id });
+      return { user, error: null };
+    }
     const workspace = this.tables.workspaces.find((w) => w.slug === "default") ?? (this.seed("workspaces", { slug: "default", name: "Reflow Studio" }) as unknown as Row);
     const hasMembers = this.tables.workspace_members.some((m) => m.workspace_id === workspace.id);
     this.seed("workspace_members", { workspace_id: String(workspace.id), user_id: user.id, role: hasMembers ? "member" : "owner" });
@@ -1305,7 +1380,7 @@ export function createFakeSupabase(options: { now?: () => Date } = {}): FakeSupa
   const now = options.now ?? (() => new Date());
   const db = new FakeDatabase(now);
   const storage = new FakeStorage(now);
-  const toUser = (u: FakeAuthUser) => ({ id: u.id, email: u.email, created_at: u.created_at, email_confirmed_at: u.email_confirmed_at, aud: "authenticated", role: "authenticated", app_metadata: {}, user_metadata: {} });
+  const toUser = (u: FakeAuthUser) => ({ id: u.id, email: u.email, created_at: u.created_at, email_confirmed_at: u.email_confirmed_at, aud: "authenticated", role: "authenticated", app_metadata: u.app_metadata, user_metadata: {} });
   const admin = strict(
     {
       getUserById: async (id: string) => {
@@ -1318,10 +1393,16 @@ export function createFakeSupabase(options: { now?: () => Date } = {}): FakeSupa
         const users = db.users.slice((page - 1) * perPage, page * perPage).map(toUser);
         return { data: { users, aud: "authenticated", nextPage: db.users.length > page * perPage ? page + 1 : null, lastPage: Math.max(Math.ceil(db.users.length / perPage), 1), total: db.users.length }, error: null };
       },
-      createUser: async (attributes: { email?: string; password?: string; email_confirm?: boolean }) => {
+      updateUserById: async (id: string, attributes: { password?: string }) => {
+        const user = db.users.find((u) => u.id === id);
+        if (!user) return { data: { user: null }, error: { message: "User not found", status: 404, code: "user_not_found" } };
+        if (attributes.password) user.password = attributes.password;
+        return { data: { user: toUser(user) }, error: null };
+      },
+      createUser: async (attributes: { email?: string; password?: string; email_confirm?: boolean; app_metadata?: Row; user_metadata?: Row }) => {
         if (!attributes.email) return { data: { user: null }, error: { message: "email is required", status: 400, code: "validation_failed" } };
         if (!attributes.password || attributes.password.length < 6) return { data: { user: null }, error: { message: "Password should be at least 6 characters.", status: 422, code: "weak_password" } };
-        const { user, error } = db.createAuthUser({ email: attributes.email, emailConfirmed: attributes.email_confirm });
+        const { user, error } = db.createAuthUser({ email: attributes.email, emailConfirmed: attributes.email_confirm, appMetadata: attributes.app_metadata, password: attributes.password });
         return user ? { data: { user: toUser(user) }, error: null } : { data: { user: null }, error };
       },
     },

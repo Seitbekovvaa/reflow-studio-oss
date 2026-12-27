@@ -4,7 +4,7 @@ import { ShieldCheck } from "lucide-react";
 import { workspaceForUser } from "@/lib/auth/principal";
 import { ownerEmails } from "@/lib/auth/owner";
 import { studioStatus } from "@/lib/settings/status";
-import { currentUser } from "@/lib/supabase/server";
+import { currentMember } from "@/lib/supabase/server";
 import { formatUsd } from "@/lib/client/format";
 import { PageHeader } from "@/components/shell/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -17,8 +17,10 @@ export const metadata: Metadata = { title: "Providers" };
 export const dynamic = "force-dynamic";
 
 export default async function ProvidersPage() {
-  const user = await currentUser();
-  if (!user) redirect("/login?next=/settings/providers");
+  const member = await currentMember();
+  if (!member) redirect("/login?next=/settings/providers");
+  if (member.role !== "owner") redirect("/create/image");
+  const user = member.user;
   const workspace = await workspaceForUser(user.id);
   if (!workspace) {
     return (

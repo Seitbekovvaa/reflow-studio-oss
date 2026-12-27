@@ -18,12 +18,24 @@ Every release starts with a **Needs action when updating** section that lists ev
 
 ### Needs action when updating
 
-None yet.
+- **Database:** apply `0009_students.sql`. Production builds do this when a database URL is available. Until it has run, generating fails with "could not reserve budget".
 
 ### Added
 
+- Students: the owner adds people on the new **Students** page with an e-mail address and a monthly limit in USD, and gets a password to pass on (no e-mail is sent). Each student has their own account, library and usage page, and generates with the studio's provider keys without ever seeing them. The owner can change the limit, set a new password, or pause and restore access.
+- `MONTHLY_BUDGET_USD` and the owner's month-to-date figures include the students. A student's own limit and the studio cap are checked in one database transaction, so parallel jobs cannot overshoot either.
+
 - Delete generations and assets, one at a time or in bulk. Library, the create feeds and Assets get a **Select** mode (checkboxes, select all, Escape to leave) with a sticky action bar; every card, the media viewer and the generation detail page get a delete button with a confirmation. Deleting a generation also removes the files it produced from your storage, except files another generation still uses as a reference; running generations are skipped until you cancel them. Costs stay in your usage history.
 - REST: `POST /api/v1/generations/delete` and `POST /api/v1/media/delete` with `{ "ids": [...] }` (1 to 100 ids, scope `generate`), returning `{ deleted, skipped: [{ id, reason }] }`.
+
+### Changed
+
+- The Usage page shows this month's spend next to the monthly limit.
+
+### Security
+
+- Provider keys, API keys, storage settings, routing and `GET /api/v1/status` now require the owner role on the server. Before, every signed-in account could change them.
+- Students cannot use API keys or the MCP server, and cannot read any table directly with the public Supabase key.
 
 ## [0.1.0] - 2026-10-05
 

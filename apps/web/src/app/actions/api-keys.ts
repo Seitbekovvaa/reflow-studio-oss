@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createApiKey, revokeApiKey } from "@/lib/auth/api-keys";
 import { workspaceForUser } from "@/lib/auth/principal";
-import { currentUser } from "@/lib/supabase/server";
+import { currentOwner } from "@/lib/supabase/server";
 
 const ALLOWED_SCOPES = new Set(["generate", "read"]);
 
@@ -14,8 +14,8 @@ export interface CreateApiKeyState {
 }
 
 export async function createApiKeyAction(_prev: CreateApiKeyState, formData: FormData): Promise<CreateApiKeyState> {
-  const user = await currentUser();
-  if (!user) return { error: "You are signed out. Reload and sign in again." };
+  const user = await currentOwner();
+  if (!user) return { error: "Only the studio owner can create API keys." };
   const workspace = await workspaceForUser(user.id);
   if (!workspace) return { error: "No workspace is attached to your account yet." };
 
@@ -45,8 +45,8 @@ export interface RevokeApiKeyState {
 }
 
 export async function revokeApiKeyAction(_prev: RevokeApiKeyState, formData: FormData): Promise<RevokeApiKeyState> {
-  const user = await currentUser();
-  if (!user) return { error: "You are signed out." };
+  const user = await currentOwner();
+  if (!user) return { error: "Only the studio owner can revoke API keys." };
   const id = String(formData.get("id") ?? "");
   if (!/^[0-9a-f-]{36}$/i.test(id)) return { error: "Invalid key id." };
   try {

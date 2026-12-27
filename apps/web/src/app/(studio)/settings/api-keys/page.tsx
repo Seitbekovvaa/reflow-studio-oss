@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Bot } from "lucide-react";
 import { appBaseUrl } from "@/lib/env";
-import { currentUser, supabaseServer } from "@/lib/supabase/server";
+import { currentMember, supabaseServer } from "@/lib/supabase/server";
 import { formatDate } from "@/lib/client/format";
 import { PageHeader } from "@/components/shell/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -20,8 +20,10 @@ function hasExpired(expiresAt: string | null): boolean {
 }
 
 export default async function ApiKeysPage() {
-  const user = await currentUser();
-  if (!user) redirect("/login?next=/settings/api-keys");
+  const member = await currentMember();
+  if (!member) redirect("/login?next=/settings/api-keys");
+  if (member.role !== "owner") redirect("/create/image");
+  const user = member.user;
   const supabase = await supabaseServer();
   const { data: keys, error } = await supabase
     .from("api_keys")

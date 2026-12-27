@@ -28,6 +28,7 @@ Reflow Studio replaces Higgsfield with three surfaces on one codebase: a **studi
 - **Storage**: `StorageBackend` (put / readUrl / createUploadTarget / stat / delete). `R2StorageBackend` signs S3 requests with `aws4fetch` (region `auto`, explicit `Content-Length`, presigned PUT/GET via query signatures, `PutBucketCors`); `SupabaseStorageBackend` wraps the private `media`/`uploads` buckets. `getStorageBackends()` returns the primary (R2 when configured) plus the Supabase fallback for older rows; `media_assets.bucket` selects the backend on read. Keys: `<workspace>/<yyyy>/<mm>/<asset-id>.<ext>`.
 - **Provider keys**: `provider_keys` holds AES-256-GCM ciphertext (`KEY_ENCRYPTION_SECRET`, AAD `<workspace>:<provider>`), a hint, and the last test result; `provider_key_events` is the audit trail. `routerFor(workspaceId)` (`lib/studio/providers.ts`) resolves secrets (app → env), applies the workspace's routing preference (`workspaces.settings.provider_preference`: cheapest | fal | kie) and caches the `ProviderRouter` for 60 s. `StudioService` receives this resolver instead of a fixed router and asks for it per workspace (`routerFor(null)` = env-only router for webhook parsing before the generation is known).
 - **Owner allowlist**: `lib/auth/owner.ts` is pure (usable in `proxy.ts`): `checkOwner(email)` allows listed e-mails, keeps development open when the list is empty and fails closed in production. Enforced in `proxy.ts`, `currentUser()`, `resolvePrincipal()` and `verifyApiKey()`.
+- **Students** (`lib/auth/access.ts`, `lib/students`): `resolveAccess()` returns the role `owner` or `student`. A student works in a workspace of their own whose `parent_workspace_id` is the studio; `routerFor()` takes keys and preference from the parent. `currentOwner()` and `requireOwner()` guard settings, keys, status and student management. See ADR-012.
 - **Status**: `studioStatus(workspaceId)` backs `GET /api/v1/status`, the MCP `studio_status` tool and the Settings → Providers page (key hints/status, preference, storage backend, encryption configured, month-to-date spend vs cap).
 
 ## Core (`packages/core`)
@@ -57,7 +58,7 @@ Provider URLs expire (fal ≥ 7 days, Kie 14 days / 20-minute signed links), so 
 
 ## Data model (`supabase/migrations/0001_init.sql`)
 
-`workspaces` / `workspace_members` / `profiles` (auto-provisioned by trigger), `generations` (+ `generation_outputs`), `media_assets`, `folders`, `elements` (reusable references, Higgsfield "elements"), `api_keys` (SHA-256 hashed), `ledger_entries` (+ `ledger_balances` view), `provider_events`. RLS lets workspace members read; writes go through the service-role client on the server. Realtime broadcasts generation changes on `workspace:<id>` (private channel).
+`workspaces` / `workspace_members` / `profiles` (auto-provisioned by trigger), `generations` (+ `generation_outputs`), `media_assets`, `folders`, `elements` (reusable references, Higgsfield "elements"), `api_keys` (SHA-256 hashed), `ledger_entries` (+ `ledger_balances` view), `provider_events`, `students` (invitations, limits, status). RLS lets members of the studio workspace read, students nothing; writes go through the service-role client on the server. Realtime broadcasts generation changes on `workspace:<id>` (private channel).
 
 ## MCP server (`apps/web/src/lib/mcp/server.ts`)
 
@@ -69,7 +70,7 @@ Built on `mcp-handler` 2 + `@modelcontextprotocol/server` 2 (MCP spec 2026-07-28
 - Webhooks: provider signatures **or** the per-generation HMAC token; unverified events are logged and ignored.
 - URL imports reject private-network hosts (SSRF guard); provider fetches use the server's fetch.
 - API keys are hashed; scopes `generate`/`read`; revocable; last-used tracking.
-- Budget guard: `MONTHLY_BUDGET_USD` (planned enforcement in `createGeneration`), estimates reserved before submission.
+- Budget guard: `reserve_studio_budget()` checks the student's limit and `MONTHLY_BUDGET_USD` and reserves the estimate before submission.
 
 ## Why not Higgsfield's other surfaces (yet)
 

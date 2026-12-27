@@ -137,7 +137,22 @@ If your build does not run migrations (see [Database](#database)), update the al
 select public.sync_allowed_emails(array['you@example.com']);
 ```
 
-The call replaces the whole list. You may also turn off "Allow new users to sign up" in Supabase, Authentication, Sign In / Providers. `/setup` still works then, because it creates the account through the admin API.
+The call replaces the whole list and does not affect students. You may also turn off "Allow new users to sign up" in Supabase, Authentication, Sign In / Providers. `/setup` still works then, because it creates the account through the admin API.
+
+## Students
+
+An owner can let other people generate with the studio's provider keys, each within a monthly limit.
+
+1. Open **Students** in the sidebar and enter the student's e-mail address and a monthly limit in USD.
+2. Copy the sign-in details and send them to the student. The password is shown once; **New password** makes another one.
+
+A student sees the create pages, the model list, and their own library and usage. They cannot open Providers, API keys or Students, cannot use the REST API with a key or the MCP server, and see neither your work nor each other's.
+
+- The limit covers one calendar month (UTC). A job that would cross it is refused before it reaches a provider. `0` lets a student sign in but not spend.
+- `MONTHLY_BUDGET_USD` caps you and all students together (see [Budget](#budget)). Set it, and use the spending limits your providers offer.
+- **Pause access** works at once and keeps the student's work.
+- Do not add students to `OWNER_EMAILS`: every address there is a full owner.
+- Check the terms of your providers before you invite others. fal.ai, for example, requires users to be 18 or older.
 
 ## Environment
 
@@ -257,7 +272,7 @@ A second daily job (`reflow-retention-daily`) prunes old provider event payloads
 
 ## Budget
 
-`MONTHLY_BUDGET_USD` is a hard cap on provider spend per calendar month (UTC). `0` or unset means no cap.
+`MONTHLY_BUDGET_USD` is a hard cap on provider spend per calendar month (UTC). `0` or unset means no cap. It includes the spend of all [students](#students), who also have their own limits.
 
 - Before a job is submitted, the studio reserves the highest cost estimate among the providers that could run it, including fallbacks. If settled plus reserved spend would cross the cap, the job is refused with `insufficient_credits` and nothing is sent to a provider.
 - When the job finishes, the reservation is settled at the reported cost (Kie) or the estimate, or released when the job fails.

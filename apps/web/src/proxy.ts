@@ -2,17 +2,20 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { checkOwner } from "@/lib/auth/owner";
 import { classifyPath } from "@/lib/auth/public-paths";
+import { hasStudentClaim, isOwnerPath } from "@/lib/auth/student-claim";
 import { supabasePublicConfig } from "@/lib/supabase/keys";
 
 /**
  * Refreshes the Supabase session cookie on navigation and gates the app UI
- * behind an allowed owner login. API routes are not matched here; they
+ * behind an allowed owner or student login. API routes are not matched here; they
  * authenticate themselves (session or bearer API key).
  *
  * - Open paths (/s/<token>, /gallery, metadata files, demo media) skip Supabase entirely.
  * - Without Supabase configuration every other page goes to /setup (fail closed).
  * - Signed-out visitors go to /login; signed-in accounts outside OWNER_EMAILS
  *   go to /login?denied=...; /login and /setup stay reachable for both.
+ * - Students (marked in app_metadata) reach the studio but not the owner pages.
+ *   Whether a student is blocked is checked by the pages, not here.
  */
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
@@ -51,6 +54,10 @@ export async function proxy(request: NextRequest) {
     const login = new URL("/login", request.url);
     login.searchParams.set("next", `${path}${request.nextUrl.search}`);
     return redirectWithCookies(login);
+  }
+  if (hasStudentClaim(data.claims)) {
+    // No bounce from /login: the page itself sends active students on and tells blocked ones why.
+    return isOwnerPath(path) ? redirectWithCookies(new URL("/create/image", request.url)) : response;
   }
   const owner = checkOwner(typeof data.claims.email === "string" ? data.claims.email : null);
   if (!owner.allowed) {

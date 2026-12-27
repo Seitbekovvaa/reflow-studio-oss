@@ -1,7 +1,7 @@
 /**
- * Owner allowlist. The studio is a personal deployment: only the e-mail
- * addresses in `OWNER_EMAILS` may sign in or hold API keys. Pure functions so
- * they can run in proxy.ts (Edge) and tests alike.
+ * Owner allowlist: the e-mail addresses in `OWNER_EMAILS` own the studio and may
+ * hold API keys. Students are the other way in, see lib/auth/access.ts. Pure
+ * functions so they can run in proxy.ts and tests alike.
  */
 
 export type OwnerCheck = { allowed: true } | { allowed: false; reason: "not_allowed" | "owner_list_missing" };
@@ -35,10 +35,4 @@ export function isOwnerEmail(email: string | null | undefined, env: Record<strin
 /** Whether the login page should offer account creation. */
 export function signupEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return env.ALLOW_SIGNUP === "true" || ownerEmails(env).length === 0;
-}
-
-export function ownerDeniedMessage(reason: "not_allowed" | "owner_list_missing"): string {
-  return reason === "owner_list_missing"
-    ? "This deployment has no OWNER_EMAILS configured. Set it in the environment to sign in."
-    : "This account is not allowed to use this studio.";
 }

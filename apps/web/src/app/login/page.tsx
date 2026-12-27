@@ -2,7 +2,8 @@ import type { Metadata, Route } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ArrowRight } from "lucide-react";
-import { checkOwner, ownerDeniedMessage, signupEnabled } from "@/lib/auth/owner";
+import { accessDeniedMessage, resolveAccess } from "@/lib/auth/access";
+import { signupEnabled } from "@/lib/auth/owner";
 import { currentSessionUser } from "@/lib/supabase/server";
 import { safeNext } from "@/lib/utils/safe-next";
 import { ownerAccountExists } from "@/lib/setup/owner";
@@ -42,23 +43,23 @@ export default async function LoginPage(props: PageProps<"/login">) {
   const setupFooter = (await needsSetup()) ? <SetupLink /> : undefined;
 
   if (user) {
-    const owner = checkOwner(user.email);
-    if (owner.allowed) redirect(next as Route);
-    // Signed in, but not on the owner list: explain and offer a way out.
+    const access = await resolveAccess(user);
+    if (access.allowed) redirect(next as Route);
+    // Signed in, but neither an owner nor an active student: explain and offer a way out.
     return (
       <AuthFrame footer={setupFooter}>
         <div className="flex flex-col gap-1.5">
           <h1 className="text-3xl font-semibold text-fg">Access denied</h1>
           <p className="text-sm text-muted">Signed in as {user.email ?? "an unknown account"}.</p>
         </div>
-        <ErrorBanner title="This account cannot use this studio" message={ownerDeniedMessage(owner.reason)} />
+        <ErrorBanner title="This account cannot use this studio" message={accessDeniedMessage(access.reason)} />
         <SignOutButton variant="secondary" size="lg" className="w-full" />
       </AuthFrame>
     );
   }
 
   const denied = typeof params.denied === "string" ? params.denied : undefined;
-  const deniedMessage = denied === "not_allowed" || denied === "owner_list_missing" ? ownerDeniedMessage(denied) : undefined;
+  const deniedMessage = denied === "not_allowed" || denied === "owner_list_missing" ? accessDeniedMessage(denied) : undefined;
   return (
     <AuthFrame footer={setupFooter}>
       <LoginForm next={next} initialError={error ?? deniedMessage} allowSignup={signupEnabled()} />

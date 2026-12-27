@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useStudioStore } from "@/lib/client/store";
+import type { StudioRole } from "@/lib/auth/access";
 import { Toasts } from "@/components/ui/toasts";
 
 export interface StudioWorkspace {
@@ -23,13 +24,15 @@ export interface StudioSession {
   email: string;
   /** Null while the account has no workspace membership yet. */
   workspace: StudioWorkspace | null;
+  /** Decides which navigation shows; the server checks the role again on every owner page and action. */
+  role: StudioRole;
   /** ENABLE_MOCK_PROVIDER is on: generations are simulated. */
   demoMode: boolean;
 }
 
 const StudioSessionContext = createContext<StudioSession | null>(null);
 
-/** Session of the signed-in owner, or null outside the studio layout (login, public pages). */
+/** Session of the signed-in owner or student, or null outside the studio layout (login, public pages). */
 export function useStudioSession(): StudioSession | null {
   return useContext(StudioSessionContext);
 }

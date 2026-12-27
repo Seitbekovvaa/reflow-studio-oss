@@ -119,6 +119,10 @@ export interface Balance {
   spent_usd: number;
   reserved_usd: number;
   budget_usd: number;
+  /** This month (UTC), settled. For the owner this includes the students. */
+  month_to_date_usd?: number;
+  /** The student's own limit, or the studio's cap for the owner; null = no cap. */
+  monthly_budget_usd?: number | null;
   providers: Array<{ provider: ProviderId; native: number; unit: string; usd?: number }>;
 }
 

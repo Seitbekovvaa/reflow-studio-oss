@@ -34,4 +34,14 @@ Keys are entered in Settings → Providers and stored in `provider_keys` as AES-
 
 ## ADR-011: Owner-only access by e-mail allowlist
 
+Extended by ADR-012: students are a second, limited way in.
+
 The studio is a personal deployment. `OWNER_EMAILS` is enforced in four places: `proxy.ts` (page navigation, using the JWT claims), `currentUser()` (server components and actions), `resolvePrincipal()` (REST session auth, 403) and `verifyApiKey()` (a key stops working when its owner leaves the list). With an empty list development stays open but production fails closed, so a forgotten variable cannot expose the deployment. Since migration 0007 the database enforces the same list: a trigger on `auth.users` refuses every new account whose e-mail is not in `private.allowed_emails`, which the build-time migration syncs from `OWNER_EMAILS`. Direct sign-ups through the public Supabase anon key therefore fail too. The login page hides "Create account" unless `ALLOW_SIGNUP=true`.
+
+## ADR-012: Students get their own workspace under the studio
+
+A teacher wants a group to use the studio without sharing provider keys, a library or an open-ended bill. Each student gets a separate workspace whose `parent_workspace_id` points at the studio. Every query was already scoped by workspace, so libraries, media references and ledgers are separate without a filter that someone could forget. Only two things reach up to the parent: `routerFor()` (provider keys and routing preference) and the budget functions. `reserve_studio_budget()` reads the student's limit itself, takes one advisory lock per studio and checks the student's limit and the studio cap before it writes the reservation.
+
+The role comes from `resolveAccess()`: a row in `students` for the user id makes the account a student, whatever its e-mail, because Supabase users can change their own address. A marker in `app_metadata` lets `proxy.ts` decide without a database call; pages, actions and the API ask the database, so pausing a student works at once. `is_workspace_member()` is false for student workspaces, which closes PostgREST, Realtime and Storage to them: `generations.provider_input` contains the callback token of a job, and a forged "failed" callback would hand back the reservation.
+
+Students have no API keys and no MCP access, and cannot run a model without a known price, because a limit cannot hold there. A provider that reports a higher cost than estimated can still push the last job slightly over the limit.
