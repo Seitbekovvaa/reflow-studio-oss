@@ -1,6 +1,6 @@
 import type { Route } from "next";
 import type { LucideIcon } from "lucide-react";
-import { Boxes, Clapperboard, Gauge, Image as ImageIcon, KeyRound, Layers, LayoutGrid, Plug } from "lucide-react";
+import { Boxes, Clapperboard, Gauge, GraduationCap, Image as ImageIcon, KeyRound, Layers, LayoutGrid, Plug } from "lucide-react";
 
 /**
  * Navigation model shared by the desktop sidebar and the mobile tab bar.
@@ -16,6 +16,8 @@ export interface NavItem {
   icon: LucideIcon;
   /** Extra path prefixes that mark this item active (detail pages that live elsewhere). */
   match?: readonly string[];
+  /** Hidden from students. The page checks the role itself; this only keeps the menu honest. */
+  ownerOnly?: boolean;
 }
 
 export interface NavGroup {
@@ -50,8 +52,9 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     id: "settings",
     label: "Settings",
     items: [
-      { href: "/settings/providers", label: "Providers", icon: Plug },
-      { href: "/settings/api-keys", label: "API keys", icon: KeyRound },
+      { href: "/students", label: "Students", icon: GraduationCap, ownerOnly: true },
+      { href: "/settings/providers", label: "Providers", icon: Plug, ownerOnly: true },
+      { href: "/settings/api-keys", label: "API keys", icon: KeyRound, ownerOnly: true },
       { href: "/usage", label: "Usage", icon: Gauge },
     ],
   },
@@ -67,6 +70,12 @@ export const TAB_BAR_ITEMS: readonly NavItem[] = TAB_BAR_HREFS.map((href) => NAV
 
 /** Groups minus the tab-bar items, for the mobile "More" sheet. Empty groups are dropped. */
 export const MORE_GROUPS: readonly NavGroup[] = NAV_GROUPS.map((group) => ({ ...group, items: group.items.filter((item) => !TAB_BAR_HREFS.includes(item.href)) })).filter((group) => group.items.length > 0);
+
+/** The groups a role may see. Anything but "owner" gets the student view; empty groups are dropped. */
+export function groupsForRole(groups: readonly NavGroup[], role: string | null | undefined): readonly NavGroup[] {
+  if (role === "owner") return groups;
+  return groups.map((group) => ({ ...group, items: group.items.filter((item) => !item.ownerOnly) })).filter((group) => group.items.length > 0);
+}
 
 function underPrefix(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`);

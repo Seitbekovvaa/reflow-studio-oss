@@ -41,6 +41,7 @@ Please give us reasonable time to ship a fix before you disclose anything public
 In scope, for example:
 
 - the owner gate: using an instance (web app, REST API or MCP server) without being on its owner list;
+- students: reaching settings, provider keys, other people's work, or spending past their limit;
 - API keys (`rfl_...`): forging them, leaking them, or using them beyond their scopes;
 - provider keys saved in the app: reading them back or decrypting them;
 - provider webhooks and the reconcile endpoint: getting a forged callback accepted;
@@ -65,7 +66,7 @@ Out of scope:
 
 ## Hardening checklist for self-hosters
 
-- Put only your own login email addresses in `OWNER_EMAILS`. In production the app lets nobody in while it is empty.
+- Put only your own login email addresses in `OWNER_EMAILS`. In production the app lets nobody in while it is empty. Add other people as students instead.
 - Create your owner account before you share the URL of a new deployment.
 - Keep the Supabase service role key and every provider key in server-side environment variables. Never give a secret a `NEXT_PUBLIC_` prefix.
 - Set a monthly spend cap (`MONTHLY_BUDGET_USD`) and use the spending limits your providers offer.

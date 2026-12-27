@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { randomToken, sha256Hex } from "@reflow/core";
-import { isOwnerEmail } from "@/lib/auth/owner";
+import { resolveAccess } from "@/lib/auth/access";
 import type { Database } from "@/lib/db/types";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
@@ -92,8 +92,9 @@ export async function verifyApiKey(secret: string | undefined | null, options: {
     .maybeSingle();
   if (!data || data.revoked_at) return null;
   if (data.expires_at && new Date(data.expires_at).getTime() < now) return null;
-  // A key stops working the moment its owner leaves the allowlist.
-  if (!isOwnerEmail(await authEmail(admin, data.user_id, now))) return null;
+  // A key stops working the moment its owner leaves the allowlist, and never works for a student.
+  const access = await resolveAccess({ id: data.user_id, email: await authEmail(admin, data.user_id, now) }, { admin });
+  if (!access.allowed || access.role !== "owner") return null;
   if (!data.last_used_at || now - new Date(data.last_used_at).getTime() > LAST_USED_WRITE_INTERVAL_MS) {
     await admin.from("api_keys").update({ last_used_at: new Date(now).toISOString() }).eq("id", data.id);
   }

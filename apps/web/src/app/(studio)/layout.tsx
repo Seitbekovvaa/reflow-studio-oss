@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
-import { currentUser } from "@/lib/supabase/server";
+import { currentMember } from "@/lib/supabase/server";
 import { workspaceForUser } from "@/lib/auth/principal";
 import { Providers, type StudioSession } from "@/components/providers";
 import { Shell } from "@/components/shell/shell";
@@ -11,13 +11,15 @@ import { Shell } from "@/components/shell/shell";
  * app/global-error.tsx, which points to the setup checklist.
  */
 export default async function StudioLayout({ children }: { children: ReactNode }) {
-  const user = await currentUser();
-  if (!user) redirect("/login");
+  const member = await currentMember();
+  if (!member) redirect("/login");
+  const { user, role } = member;
   const workspace = await workspaceForUser(user.id);
   const session: StudioSession = {
     userId: user.id,
     email: user.email ?? user.id,
     workspace,
+    role,
     // Read directly (not through env()) so a display flag can never throw.
     demoMode: process.env.ENABLE_MOCK_PROVIDER === "true",
   };

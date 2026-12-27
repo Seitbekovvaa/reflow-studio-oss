@@ -403,7 +403,7 @@ describe("balance and monthly budget", () => {
     expect(rows[2]).toMatchObject({ state: "failed", error: { code: "insufficient_credits" } });
     expect(h.ledger(rows[2]!.id)).toEqual([]);
     expect(h.mock.jobs.size).toBe(2);
-    expect(h.db.rpcLog.filter((c) => c.fn === "reserve_budget").at(-1)?.args).toMatchObject({ p_amount_usd: 0.1, p_cap_usd: 0.4, p_month_start: "2026-09-01T00:00:00.000Z" });
+    expect(h.db.rpcLog.filter((c) => c.fn === "reserve_studio_budget").at(-1)?.args).toMatchObject({ p_amount_usd: 0.1, p_studio_cap_usd: 0.4, p_month_start: "2026-09-01T00:00:00.000Z" });
   });
 
   it("allows spend up to exactly the budget, and last month's spend does not count", async () => {
@@ -435,6 +435,6 @@ describe("createGeneration bookkeeping", () => {
   it("skips the budget call for free jobs without a cap", async () => {
     const h = createHarness({ models: [makeModel({ bindings: [mockBinding({ pricing: { unit: "image", usd: 0 } })] })] });
     await expect(h.create()).resolves.toMatchObject({ state: "queued" });
-    expect(h.db.rpcLog.some((c) => c.fn === "reserve_budget")).toBe(false);
+    expect(h.db.rpcLog.some((c) => c.fn === "reserve_studio_budget")).toBe(false);
   });
 });

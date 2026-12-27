@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { api, errorMessage } from "@/lib/client/api";
 import { formatDate, formatUsd } from "@/lib/client/format";
+import { useStudioSession } from "@/components/providers";
 import { useBalance } from "@/components/shell/balance-summary";
 import { PageHeader } from "@/components/shell/page-header";
 import { StateBadge, ProviderBadge } from "@/components/generations/state-badge";
@@ -22,6 +23,7 @@ function Stat({ label, value, hint }: { label: string; value: string; hint?: str
 
 export function UsageScreen() {
   const balance = useBalance();
+  const isOwner = useStudioSession()?.role === "owner";
   const recent = useQuery({ queryKey: ["generations", { usage: true }], queryFn: () => api.generations.list({ limit: 50 }), staleTime: 10_000 });
   const items = recent.data?.items ?? [];
   const totalEstimate = items.reduce((sum, g) => sum + (g.cost_estimate_usd ?? 0), 0);
@@ -29,21 +31,26 @@ export function UsageScreen() {
 
   return (
     <div className="flex flex-col">
-      <PageHeader title="Usage" description="Ledger totals, provider balances and the last 50 generations." />
+      <PageHeader title="Usage" description={isOwner ? "Ledger totals, provider balances and the last 50 generations." : "Your spend this month and your last 50 generations."} />
       <div className="flex flex-col gap-6 p-4 sm:p-6">
         {balance.isPending ? (
-          <div className="grid gap-3 sm:grid-cols-3" aria-busy>
-            {Array.from({ length: 3 }).map((_, i) => (
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-busy>
+            {Array.from({ length: 4 }).map((_, i) => (
               <Skeleton key={i} className="h-20 w-full" />
             ))}
           </div>
         ) : balance.isError ? (
           <ErrorBanner title="Could not load balance" message={errorMessage(balance.error)} onRetry={() => void balance.refetch()} />
         ) : (
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Stat label="Spent" value={formatUsd(balance.data.spent_usd, 2)} hint="Settled generations" />
             <Stat label="Reserved" value={formatUsd(balance.data.reserved_usd, 2)} hint="Held for in-flight jobs" />
-            <Stat label="Budget" value={balance.data.budget_usd > 0 ? formatUsd(balance.data.budget_usd, 2) : "Unlimited"} hint={balance.data.budget_usd > 0 ? `${formatUsd(Math.max(0, balance.data.budget_usd - balance.data.spent_usd - balance.data.reserved_usd), 2)} remaining` : "MONTHLY_BUDGET_USD not set"} />
+            <Stat label="This month" value={formatUsd(balance.data.month_to_date_usd ?? 0, 2)} hint={isOwner ? "Students included" : undefined} />
+            <Stat
+              label="Monthly limit"
+              value={balance.data.monthly_budget_usd != null ? formatUsd(balance.data.monthly_budget_usd, 2) : "Unlimited"}
+              hint={balance.data.monthly_budget_usd != null ? `${formatUsd(Math.max(0, balance.data.monthly_budget_usd - (balance.data.month_to_date_usd ?? 0) - balance.data.reserved_usd), 2)} remaining` : "MONTHLY_BUDGET_USD not set"}
+            />
             {balance.data.providers.map((p) => (
               <Stat key={p.provider} label={`${p.provider} balance`} value={`${p.native.toLocaleString()} ${p.unit}`} hint={p.usd !== undefined ? `≈ ${formatUsd(p.usd, 2)}` : undefined} />
             ))}

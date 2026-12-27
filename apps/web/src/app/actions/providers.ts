@@ -5,7 +5,7 @@ import { workspaceForUser } from "@/lib/auth/principal";
 import { appBaseUrl } from "@/lib/env";
 import { isKeyProvider, PROVIDER_PREFERENCES, removeProviderKey, saveProviderKey, setProviderPreference, testProviderKey, type ProviderPreference } from "@/lib/settings/provider-keys";
 import { getStorage, R2StorageBackend } from "@/lib/storage";
-import { currentUser } from "@/lib/supabase/server";
+import { currentOwner } from "@/lib/supabase/server";
 
 export interface ProviderKeyState {
   provider?: string;
@@ -14,9 +14,10 @@ export interface ProviderKeyState {
   error?: string;
 }
 
+/** The owner's workspace. Every action in this file starts here: students and signed-out callers get an error. */
 async function context(): Promise<{ userId: string; workspaceId: string } | { error: string }> {
-  const user = await currentUser();
-  if (!user) return { error: "You are signed out. Reload and sign in again." };
+  const user = await currentOwner();
+  if (!user) return { error: "Only the studio owner can change these settings. Sign in as the owner and try again." };
   const workspace = await workspaceForUser(user.id);
   if (!workspace) return { error: "No workspace is attached to your account yet." };
   return { userId: user.id, workspaceId: workspace.id };

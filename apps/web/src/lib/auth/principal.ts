@@ -1,7 +1,7 @@
 import "server-only";
 import { StudioError } from "@reflow/core";
 import { hasScope, verifyApiKey, type ApiScope } from "@/lib/auth/api-keys";
-import { isOwnerEmail } from "@/lib/auth/owner";
+import { accessDeniedMessage, resolveAccess, type StudioRole } from "@/lib/auth/access";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { supabaseServer } from "@/lib/supabase/server";
 import type { Principal } from "@/lib/studio/service";
@@ -10,6 +10,8 @@ export type { ApiScope } from "@/lib/auth/api-keys";
 
 export interface ResolvedPrincipal extends Principal {
   via: "session" | "api_key";
+  /** API keys only work for owners, so a bearer principal is always an owner. */
+  role: StudioRole;
   scopes: string[];
   email?: string | null;
 }
@@ -34,17 +36,19 @@ export async function resolvePrincipal(request: Request): Promise<ResolvedPrinci
   if (auth?.toLowerCase().startsWith("bearer ")) {
     const key = await verifyApiKey(auth.slice(7).trim());
     if (!key) return null;
-    return { via: "api_key", workspaceId: key.workspaceId, userId: key.userId, apiKeyId: key.apiKeyId, scopes: key.scopes };
+    return { via: "api_key", role: "owner", workspaceId: key.workspaceId, userId: key.userId, apiKeyId: key.apiKeyId, scopes: key.scopes };
   }
   const supabase = await supabaseServer();
   const {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return null;
-  if (!isOwnerEmail(user.email)) throw new StudioError("unauthorized", "this account is not allowed to use this studio", { status: 403 });
+  const access = await resolveAccess(user);
+  if (!access.allowed) throw new StudioError("unauthorized", accessDeniedMessage(access.reason), { status: 403 });
   const ws = await workspaceForUser(user.id);
   if (!ws) return null;
-  return { via: "session", workspaceId: ws.id, userId: user.id, scopes: ["generate", "read", "admin"], email: user.email };
+  const scopes = access.role === "owner" ? ["generate", "read", "admin"] : ["generate", "read"];
+  return { via: "session", role: access.role, workspaceId: ws.id, userId: user.id, scopes, email: user.email };
 }
 
 /**
@@ -55,6 +59,11 @@ export async function resolvePrincipal(request: Request): Promise<ResolvedPrinci
 export function requireScope(subject: { scopes?: readonly string[] | null } | readonly string[] | null | undefined, scope: ApiScope): void {
   const scopes = Array.isArray(subject) ? (subject as readonly string[]) : (subject as { scopes?: readonly string[] | null } | null | undefined)?.scopes;
   if (!hasScope(scopes, scope)) throw new StudioError("unauthorized", `missing scope ${scope}`, { status: 403 });
+}
+
+/** Throw a 403 StudioError unless the caller owns the studio (settings, provider keys, status). */
+export function requireOwner(principal: Pick<ResolvedPrincipal, "role">): void {
+  if (principal.role !== "owner") throw new StudioError("unauthorized", "only the studio owner can do this", { status: 403 });
 }
 
 export async function requirePrincipal(request: Request, scope?: ApiScope): Promise<ResolvedPrincipal> {

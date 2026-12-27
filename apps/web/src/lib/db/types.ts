@@ -17,6 +17,8 @@ export type WorkspaceRow = {
   slug: string;
   name: string;
   settings: Json;
+  /** Studio whose provider keys and budget a student workspace uses (migration 0009); null for a studio. */
+  parent_workspace_id: string | null;
   created_at: string;
 }
 
@@ -224,11 +226,38 @@ export type ShareRow = {
   revoked_at: string | null;
 }
 
+export type StudentStatus = "active" | "blocked";
+
+/** A student invited by a studio owner; migration 0009. Service role only. */
+export type StudentRow = {
+  id: string;
+  studio_workspace_id: string;
+  email: string;
+  display_name: string | null;
+  monthly_limit_usd: number;
+  status: StudentStatus;
+  /** Set by handle_new_user() when the account is created. */
+  user_id: string | null;
+  workspace_id: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 /** Row of public.month_to_date_spend(); numeric columns arrive as numbers (or numeric strings). */
 export type MonthToDateSpendRow = { settled_usd: number; reserved_usd: number };
 
 /** Row of public.reserve_budget(). */
 export type ReserveBudgetRow = { ok: boolean; settled_usd: number; reserved_usd: number; ledger_entry_id: number | null };
+
+/** Why reserve_studio_budget() refused; null = reserved. */
+export type BudgetDenial = "student_blocked" | "student_limit" | "studio_budget";
+
+/** Row of public.reserve_studio_budget(). limit_usd is null when nothing caps the workspace. */
+export type ReserveStudioBudgetRow = { denied: BudgetDenial | null; limit_usd: number | null; settled_usd: number; reserved_usd: number; ledger_entry_id: number | null };
+
+/** Row of public.studio_student_usage(). */
+export type StudentUsageRow = { student_id: string; settled_usd: number; reserved_usd: number; generations: number; last_generation_at: string | null };
 
 /** public.studio_reconcile_config(): booleans only, never secret values. */
 export type ReconcileConfig = {
@@ -259,7 +288,8 @@ type Table<Row, InsertOptional extends keyof Row> = {
 export type Database = {
   public: {
     Tables: {
-      workspaces: Table<WorkspaceRow, "id" | "settings" | "created_at">;
+      workspaces: Table<WorkspaceRow, "id" | "settings" | "parent_workspace_id" | "created_at">;
+      students: Table<StudentRow, "id" | "display_name" | "monthly_limit_usd" | "status" | "user_id" | "workspace_id" | "created_by" | "created_at" | "updated_at">;
       workspace_members: Table<WorkspaceMemberRow, "role" | "created_at">;
       profiles: Table<ProfileRow, "email" | "display_name" | "avatar_url" | "created_at">;
       media_assets: Table<
@@ -368,6 +398,20 @@ export type Database = {
         };
         Returns: ReserveBudgetRow[];
       };
+      // Migration 0009.
+      reserve_studio_budget: {
+        Args: {
+          p_workspace_id: string;
+          p_generation_id: string | null;
+          p_amount_usd: number;
+          p_studio_cap_usd?: number;
+          p_provider?: ProviderId | null;
+          p_note?: string | null;
+          p_month_start?: string | null;
+        };
+        Returns: ReserveStudioBudgetRow[];
+      };
+      studio_student_usage: { Args: { p_studio_workspace_id: string; p_month_start?: string | null }; Returns: StudentUsageRow[] };
       sync_allowed_emails: { Args: { p_emails: string[] }; Returns: number };
       studio_allowlist_status: { Args: { p_emails?: string[] }; Returns: AllowlistStatus };
       studio_schema_version: { Args: Record<PropertyKey, never>; Returns: number };

@@ -34,7 +34,7 @@ import {
   PROVIDER_INFO,
   type Adjustment,
 } from "@reflow/core";
-import type { Database, GenerationOutputRow, GenerationRow, MediaAssetRow, MediaKind } from "@/lib/db/types";
+import type { BudgetDenial, Database, GenerationOutputRow, GenerationRow, MediaAssetRow, MediaKind } from "@/lib/db/types";
 import { objectKey, type StorageBackend } from "@/lib/storage/types";
 
 /**
@@ -56,7 +56,7 @@ export interface StudioServiceDeps {
   /** Public base URL used to build webhook callback URLs. */
   baseUrl: string;
   webhookSecret: string;
-  /** Hard cap on settled + reserved spend per calendar month (USD). 0/undefined = unlimited. */
+  /** Hard cap on settled + reserved spend per calendar month (USD), students included. 0/undefined = unlimited. */
   monthlyBudgetUsd?: number;
   now?: () => Date;
 }
@@ -234,8 +234,13 @@ export class StudioService {
 
     const router = await this.routerFor(workspaceId);
     const medias = await this.resolveMedias(workspaceId, normalized, { allowUrls: input.allowUrls ?? false });
-    const candidates = await this.pricedCandidates(router, model, normalized, medias, input.provider);
+    let candidates = await this.pricedCandidates(router, model, normalized, medias, input.provider);
     if (candidates.length === 0) router.route(model, { provider: input.provider, request: normalized });
+    if ((await this.studentLimit(workspaceId)) !== null) {
+      // A limit only holds when every provider that may run the job has a known price.
+      candidates = candidates.filter((c) => c.estimate !== undefined);
+      if (candidates.length === 0) throw new StudioError("invalid_request", `${model.name} has no known price yet, so it is not available to students. Choose another model.`);
+    }
     const first = candidates[0]!;
     const estimate = first.estimate;
     // A later provider may cost more. Reserve the highest known candidate cost
@@ -263,7 +268,7 @@ export class StudioService {
       .single();
     if (error || !row) throw new StudioError("provider_error", `could not create generation: ${error?.message ?? "unknown"}`, { status: 500 });
 
-    // Budget check and reservation in one database call (advisory lock per workspace), so concurrent submits cannot overshoot the cap.
+    // Limit checks and reservation in one database call (advisory lock per studio), so concurrent submits cannot overshoot a cap.
     await this.reserveBudget(row, reservationUsd, first.binding.provider);
 
     let lastError: unknown;
@@ -930,13 +935,14 @@ export class StudioService {
   // Balance
   // ---------------------------------------------------------------------------
 
-  async balance(workspaceId: string): Promise<{ spent_usd: number; reserved_usd: number; budget_usd: number; month_to_date_usd: number; monthly_budget_usd: number | null; providers: Array<{ provider: ProviderId; native: number; unit: string; usd?: number }> }> {
+  /** Ledger totals and limits. `includeProviders: false` leaves out the studio's provider accounts (students). */
+  async balance(workspaceId: string, options: { includeProviders?: boolean } = {}): Promise<{ spent_usd: number; reserved_usd: number; budget_usd: number; month_to_date_usd: number; monthly_budget_usd: number | null; providers: Array<{ provider: ProviderId; native: number; unit: string; usd?: number }> }> {
     const { data } = await this.db.from("ledger_balances").select("*").eq("workspace_id", workspaceId).maybeSingle();
-    const month = await this.monthToDateSpend(workspaceId);
+    const [month, studentLimit] = await Promise.all([this.monthToDateSpend(workspaceId), this.studentLimit(workspaceId)]);
     const providers: Array<{ provider: ProviderId; native: number; unit: string; usd?: number }> = [];
-    const router = await this.routerFor(workspaceId);
-    for (const id of router.availableProviders()) {
-      const provider = router.getProvider(id);
+    const router = options.includeProviders === false ? null : await this.routerFor(workspaceId);
+    for (const id of router?.availableProviders() ?? []) {
+      const provider = router?.getProvider(id);
       if (!provider?.getBalance) continue;
       try {
         const b = await provider.getBalance();
@@ -945,10 +951,17 @@ export class StudioService {
         // ignore balance failures
       }
     }
-    return { spent_usd: Number(data?.spent_usd ?? 0), reserved_usd: Number(data?.reserved_usd ?? 0), budget_usd: Number(data?.budget_usd ?? 0), month_to_date_usd: month.settled_usd, monthly_budget_usd: this.monthlyBudgetUsd > 0 ? this.monthlyBudgetUsd : null, providers };
+    return { spent_usd: Number(data?.spent_usd ?? 0), reserved_usd: Number(data?.reserved_usd ?? 0), budget_usd: Number(data?.budget_usd ?? 0), month_to_date_usd: month.settled_usd, monthly_budget_usd: studentLimit ?? (this.monthlyBudgetUsd > 0 ? this.monthlyBudgetUsd : null), providers };
   }
 
-  /** Spend (settled + currently reserved) since the start of the current month (public.month_to_date_spend). */
+  /** Monthly limit of a student workspace in USD, or null for a studio workspace. */
+  private async studentLimit(workspaceId: string): Promise<number | null> {
+    const { data, error } = await this.db.from("students").select("monthly_limit_usd").eq("workspace_id", workspaceId).maybeSingle();
+    if (error) throw new StudioError("provider_error", `could not read the spending limit: ${error.message}`, { status: 500 });
+    return data ? Number(data.monthly_limit_usd) : null;
+  }
+
+  /** Spend (settled + currently reserved) since the start of the current month (public.month_to_date_spend). For a studio this includes its students. */
   async monthToDateSpend(workspaceId: string): Promise<{ settled_usd: number; reserved_usd: number }> {
     const { data, error } = await this.db.rpc("month_to_date_spend", { p_workspace_id: workspaceId, p_month_start: this.monthStartIso() }).single();
     // Never fail open: a budget check without numbers must not pass.
@@ -963,32 +976,43 @@ export class StudioService {
   }
 
   /**
-   * Check the monthly cap and write the reservation atomically (public.reserve_budget).
+   * Check the student's limit and the studio's monthly cap, and write the reservation, atomically
+   * (public.reserve_studio_budget). The student's limit is read by the database, never passed in.
    * On refusal the pending row is failed with insufficient_credits and the error is thrown.
    */
   private async reserveBudget(row: GenerationRow, reservationUsd: number, provider: ProviderId): Promise<void> {
     const cap = this.monthlyBudgetUsd > 0 ? this.monthlyBudgetUsd : 0;
     if (cap === 0 && reservationUsd <= 0) return;
     const { data, error } = await this.db
-      .rpc("reserve_budget", {
+      .rpc("reserve_studio_budget", {
         p_workspace_id: row.workspace_id,
         p_generation_id: row.id,
         p_amount_usd: reservationUsd,
-        p_cap_usd: cap,
+        p_studio_cap_usd: cap,
         p_provider: provider,
         p_note: "highest known candidate estimate including fallback",
         p_month_start: this.monthStartIso(),
       })
       .single();
-    const result = data as { ok: boolean; settled_usd: number | string; reserved_usd: number | string } | null;
+    const result = data as { denied: BudgetDenial | null; limit_usd: number | string | null; settled_usd: number | string; reserved_usd: number | string } | null;
     let failure: StudioError | null = null;
     if (error || !result) {
       failure = new StudioError("provider_error", `could not reserve budget: ${error?.message ?? "no data"}`, { status: 500 });
-    } else if (!result.ok) {
+    } else if (result.denied === "student_blocked") {
+      failure = new StudioError("unauthorized", "your access is paused; ask the studio owner to turn it back on", { status: 403 });
+    } else if (result.denied) {
+      const limit = Number(result.limit_usd ?? cap);
       const spend = { settled_usd: round6(Number(result.settled_usd)), reserved_usd: round6(Math.max(0, Number(result.reserved_usd))) };
-      failure = new StudioError("insufficient_credits", `monthly budget of $${cap.toFixed(2)} would be exceeded (spent $${spend.settled_usd.toFixed(2)}, reserved $${spend.reserved_usd.toFixed(2)}, this job about $${reservationUsd.toFixed(4)})`, {
-        details: { budget_usd: cap, ...spend, estimate_usd: reservationUsd },
-      });
+      const figures = `(spent $${spend.settled_usd.toFixed(2)}, reserved $${spend.reserved_usd.toFixed(2)}, this job about $${reservationUsd.toFixed(4)})`;
+      const isStudent = (await this.studentLimit(row.workspace_id)) !== null;
+      if (result.denied === "student_limit") {
+        failure = new StudioError("insufficient_credits", `your monthly limit of $${limit.toFixed(2)} would be exceeded ${figures}`, { details: { budget_usd: limit, ...spend, estimate_usd: reservationUsd } });
+      } else if (isStudent) {
+        // The studio's own totals are not the student's business.
+        failure = new StudioError("insufficient_credits", "the studio's monthly budget is used up; ask the studio owner", { details: { estimate_usd: reservationUsd } });
+      } else {
+        failure = new StudioError("insufficient_credits", `monthly budget of $${limit.toFixed(2)} would be exceeded ${figures}`, { details: { budget_usd: limit, ...spend, estimate_usd: reservationUsd } });
+      }
     }
     if (!failure) return;
     await this.db

@@ -2,7 +2,7 @@ import "server-only";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { cache } from "react";
-import { isOwnerEmail } from "@/lib/auth/owner";
+import { resolveAccess } from "@/lib/auth/access";
 import type { Database } from "@/lib/db/types";
 import { supabasePublicConfig } from "@/lib/supabase/keys";
 
@@ -29,7 +29,7 @@ export async function supabaseServer() {
 }
 
 /**
- * Signed-in user regardless of the owner allowlist (login page only).
+ * Signed-in user whether or not they may use the studio (login page only).
  * Memoized per request with React `cache()`, so a layout and its page share
  * one Supabase Auth round trip.
  */
@@ -41,9 +41,21 @@ export const currentSessionUser = cache(async () => {
   return user;
 });
 
-/** Current user when they are on the owner allowlist, otherwise null (treated as signed out). Memoized per request. */
-export const currentUser = cache(async () => {
+/** Signed-in user with their studio role, or null when they may not use the studio. Memoized per request. */
+export const currentMember = cache(async () => {
   const user = await currentSessionUser();
-  if (!user || !isOwnerEmail(user.email)) return null;
-  return user;
+  if (!user) return null;
+  const access = await resolveAccess(user);
+  return access.allowed ? { user, role: access.role } : null;
 });
+
+/** Current user when they may use the studio (owner or active student), otherwise null (treated as signed out). */
+export async function currentUser() {
+  return (await currentMember())?.user ?? null;
+}
+
+/** Current user when they own the studio, otherwise null. For provider keys, API keys, storage and students. */
+export async function currentOwner() {
+  const member = await currentMember();
+  return member?.role === "owner" ? member.user : null;
+}
